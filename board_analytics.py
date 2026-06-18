@@ -25,6 +25,7 @@ import argparse
 import html as html_module
 import json
 import os
+import sqlite3
 import sys
 from datetime import datetime, timezone, timedelta
 
@@ -1090,6 +1091,68 @@ def run_html_report(items: list, num_weeks: int, stale_days: int, output_path: s
 
 
 # ---------------------------------------------------------------------------
+# SQLite snapshots (for Grafana)
+# ---------------------------------------------------------------------------
+
+SNAPSHOT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS snapshots (
+    snapshot_ts  TEXT NOT NULL,
+    repo         TEXT,
+    issue_number INTEGER,
+    title        TEXT,
+    status       TEXT,
+    status_updated_ts TEXT,
+    issue_type   TEXT,
+    assignees    TEXT,
+    parent_repo  TEXT,
+    parent_number INTEGER,
+    parent_title TEXT,
+    url          TEXT,
+    is_draft     INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_snapshot_ts ON snapshots(snapshot_ts);
+CREATE INDEX IF NOT EXISTS idx_status ON snapshots(status);
+"""
+
+
+def run_snapshot(items: list, db_path: str):
+    """Write current board state as a snapshot to the SQLite database."""
+    snapshot_ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript(SNAPSHOT_SCHEMA)
+
+        rows = []
+        for item in items:
+            rows.append((
+                snapshot_ts,
+                item["repo"],
+                item["number"],
+                item["title"],
+                item["status"],
+                item["status_updated"].isoformat() if item["status_updated"] else None,
+                item["issue_type"],
+                ",".join(item["assignees"]) if item["assignees"] else None,
+                item["parent_repo"],
+                item["parent_number"],
+                item["parent_title"],
+                item["url"],
+                1 if item["is_draft"] else 0,
+            ))
+
+        conn.executemany(
+            "INSERT INTO snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            rows,
+        )
+        conn.commit()
+        print(f"Snapshot written: {len(rows)} items at {snapshot_ts}")
+        print(f"Database: {db_path}")
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
 # Token loading
 # ---------------------------------------------------------------------------
 
@@ -1139,6 +1202,14 @@ def main():
         action="store_true",
         help="Output all parsed items as JSON",
     )
+    parser.add_argument(
+        "--snapshot",
+        nargs="?",
+        const="/var/lib/grafana/board_analytics.db",
+        default=None,
+        metavar="DB_PATH",
+        help="Write a snapshot to a SQLite database (default: /var/lib/grafana/board_analytics.db)",
+    )
     args = parser.parse_args()
 
     token = load_token()
@@ -1163,6 +1234,8 @@ def main():
                 item["status_updated"] = item["status_updated"].isoformat()
         json.dump(items, sys.stdout, indent=2)
         print()
+    elif args.snapshot is not None:
+        run_snapshot(items, db_path=args.snapshot)
     elif args.html is not None:
         run_html_report(
             items,
