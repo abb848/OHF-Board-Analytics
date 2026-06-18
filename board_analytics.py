@@ -1131,7 +1131,7 @@ def run_snapshot(items: list, db_path: str):
                 item["number"],
                 item["title"],
                 item["status"],
-                item["status_updated"].isoformat() if item["status_updated"] else None,
+                item["status_updated"].strftime("%Y-%m-%dT%H:%M:%S") if item["status_updated"] else None,
                 item["issue_type"],
                 ",".join(item["assignees"]) if item["assignees"] else None,
                 item["parent_repo"],
